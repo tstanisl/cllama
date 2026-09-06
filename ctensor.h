@@ -1,0 +1,25 @@
+#pragma once
+
+#include <assert.h>
+#include <stdint.h>
+
+typedef  int8_t  i8;
+typedef uint8_t  u8;
+typedef int32_t i32;
+typedef int64_t i64;
+typedef   float f32;
+typedef  double f64;
+
+#define CTENSOR_REP(i, N) \
+    for (i64 i = 0; i < (N); ++i)
+
+#define CTENSOR_RESHAPE(p, IDIMS, ODIMS) \
+    ( assert( sizeof(char IDIMS) == sizeof (char ODIMS) ), \
+      (typeof( (*p) IDIMS )(*) ODIMS) (p) )                \
+
+#ifndef CTENSOR_NO_SHORT_NAMES
+
+#define REP CTENSOR_REP
+#define RESHAPE CTENSOR_RESHAPE
+
+#endif

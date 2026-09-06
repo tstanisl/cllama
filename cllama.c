@@ -2,8 +2,13 @@
 #include "ctokenizer.h"
 #include "cutils.h"
 
+#include "arena.h"
+#include "ctensor.h"
+
 #include <assert.h>
 #include <inttypes.h>
+
+
 
 ctokenizer_entry_s next_token(void * arr_) {
     cgguf_val_u v;
