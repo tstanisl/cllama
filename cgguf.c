@@ -302,3 +302,55 @@ bool cgguf_strequal(cgguf_str_s a, const char * b) {
     size_t blen = strlen(b);
     return alen == blen && memcmp(a.data, b, alen) == 0;
 }
+
+static const char * type_name[] = {
+    [CGGUF_TYPE_UINT8  ] = "u8",
+    [CGGUF_TYPE_INT8   ] = "i8",
+    [CGGUF_TYPE_UINT16 ] = "u16",
+    [CGGUF_TYPE_INT16  ] = "i16",
+    [CGGUF_TYPE_UINT32 ] = "u32",
+    [CGGUF_TYPE_INT32  ] = "i32",
+    [CGGUF_TYPE_FLOAT32] = "f32",
+    [CGGUF_TYPE_BOOL   ] = "bool",
+    [CGGUF_TYPE_STRING ] = "string",
+    [CGGUF_TYPE_ARRAY  ] = "array",
+    [CGGUF_TYPE_UINT64 ] = "u64",
+    [CGGUF_TYPE_INT64  ] = "i64",
+    [CGGUF_TYPE_FLOAT64] = "f32",
+};
+
+const char * cgguf_type_name(cgguf_type_e type) {
+    return type_name[type];
+}
+
+int cgguf_print_val(cgguf_type_e type, cgguf_val_u val, FILE* f) {
+    switch (type) {
+    case CGGUF_TYPE_UINT8:
+        return fprintf(f, "%"PRIu8, val.u8);
+    case CGGUF_TYPE_INT8:
+        return fprintf(f, "%"PRIi8, val.i8);
+    case CGGUF_TYPE_UINT16:
+        return fprintf(f, "%"PRIu16, val.u16);
+    case CGGUF_TYPE_INT16:
+        return fprintf(f, "%"PRIi16, val.i16);
+    case CGGUF_TYPE_UINT32:
+        return fprintf(f, "%"PRIu32, val.u32);
+    case CGGUF_TYPE_INT32:
+        return fprintf(f, "%"PRIi32, val.i32);
+    case CGGUF_TYPE_FLOAT32:
+        return fprintf(f, "%f", val.f32);
+    case CGGUF_TYPE_BOOL:
+        return fprintf(f, "%d", (int)val.b8);
+    case CGGUF_TYPE_STRING:
+        return fprintf(f, "\"%.*s\"", (int)val.str.size, val.str.data);
+    case CGGUF_TYPE_ARRAY:
+        return fprintf(f, "%s[%"PRIu64"]", type_name[val.arr.type], val.arr.left);
+    case CGGUF_TYPE_UINT64:
+        return fprintf(f, "%"PRIu64, val.u64);
+    case CGGUF_TYPE_INT64:
+        return fprintf(f, "%"PRIi64, val.i64);
+    case CGGUF_TYPE_FLOAT64:
+        return fprintf(f, "%f", val.f64);
+    default: return -1;
+    }
+}

@@ -2,9 +2,6 @@
 #include "ctokenizer.h"
 #include "cutils.h"
 
-#include "arena.h"
-#include "ctensor.h"
-
 #include <assert.h>
 #include <inttypes.h>
 
@@ -55,13 +52,11 @@ int main(int argc, char * argv[argc + 1]) {
 
     for (u64 i = 0; i < ctx->n_keyvals; ++i) {
         cgguf_keyval_s kv = ctx->keyvals[i];
-        printf("key[%.*s] type=%d\n",
+        printf("key[%.*s] type=%s val=",
                (int)kv.key.size, kv.key.data,
-               (int)kv.type);
-        if (kv.type == CGGUF_TYPE_STRING)
-            printf("\t%.*s\n", (int)kv.val.str.size, kv.val.str.data);
-        if (kv.type == CGGUF_TYPE_ARRAY)
-            printf("\tsize=%" PRIu64 "\n", kv.val.arr.left);
+               cgguf_type_name(kv.type));
+        cgguf_print_val(kv.type, kv.val, stdout);
+        puts("");
         if (cgguf_strequal(kv.key, "tokenizer.ggml.tokens")) {
             test_tokenizer(kv);
         }

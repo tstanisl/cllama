@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdbool.h>
 
 typedef enum {
@@ -128,4 +129,7 @@ bool cgguf_read_val(cgguf_arr_s*, cgguf_val_u*);
 void cgguf_skip_arr(cgguf_arr_s*);
 // compare cgguf_str_s with 0-terminated string
 bool cgguf_strequal(cgguf_str_s, const char *);
+// print cgguf value to a FILE
+int  cgguf_print_val(cgguf_type_e, cgguf_val_u, FILE*);
+const char * cgguf_type_name(cgguf_type_e);
 
