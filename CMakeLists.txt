@@ -12,7 +12,7 @@ set(CMAKE_C_FLAGS_RELEASE "-O3")
 
 add_library(cgguf SHARED cgguf.c)
 add_library(ctokenizer SHARED ctokenizer.c hmap.c)
-
+add_library(cllama3 SHARED cllama3.c)
 
 add_executable(cllama cllama.c)
-target_link_libraries(cllama cgguf ctokenizer)
+target_link_libraries(cllama cgguf ctokenizer cllama3)

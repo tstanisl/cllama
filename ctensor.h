@@ -15,7 +15,9 @@ typedef  double f64;
 
 #define CTENSOR_RESHAPE(p, IDIMS, ODIMS) \
     ( assert( sizeof(char IDIMS) == sizeof (char ODIMS) ), \
+      (void)(0 ? (char(*)IDIMS)0 : (char(*)ODIMS),         \
       (typeof( (*p) IDIMS )(*) ODIMS) (p) )                \
+
 
 #ifndef CTENSOR_NO_SHORT_NAMES
 

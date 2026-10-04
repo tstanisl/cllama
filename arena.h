@@ -57,8 +57,8 @@ void * arena_alloc(arena_t * a, size_t size, size_t align)
         return addr;
     }
 
-    void * arena_failure(arena_t*,size_t,size_t);
-    return arena_failure(a, size, align);
+    _Noreturn void arena_failure(arena_t*,size_t,size_t);
+    arena_failure(a, size, align);
 }
 
 #endif // ARENA_H
@@ -125,12 +125,15 @@ void arena_drop(arena_t * a) {
     munmap(am->addr, mm_size);
 }
 
-void arena_failure(arena_t * a, size_t size, size_t align) {
+_Noreturn void arena_failure(arena_t * a, size_t size, size_t align) {
     arena_meta_t * am = to_meta(a);
     if (am->cb) am->cb(a, size, align, am->cb_ctx);
     fprintf(stderr, "Critical: allocation (size=%zu align=%zu arena_size=%zu) failed\n",
             size, align, am->size);
     abort();
 }
+
+// must be undefed to prevent using this code in other includes of arena
+#undef ARENA_IMPLEMENTATION
 
 #endif // ARENA_IMPLEMENTATION
