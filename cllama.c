@@ -1,3 +1,6 @@
+#define ARENA_IMPLEMENTATION
+#include "arena.h"
+
 #include "cgguf.h"
 #include "ctokenizer.h"
 #include "cutils.h"
@@ -5,7 +8,8 @@
 #include <assert.h>
 #include <inttypes.h>
 
-
+//#define LLAMA_PREFIX llama3_1b_
+#include "cllama3.h"
 
 ctokenizer_entry_s next_token(void * arr_) {
     cgguf_val_u v;
@@ -58,7 +62,7 @@ int main(int argc, char * argv[argc + 1]) {
         cgguf_print_val(kv.type, kv.val, stdout);
         puts("");
         if (cgguf_strequal(kv.key, "tokenizer.ggml.tokens")) {
-            test_tokenizer(kv);
+            //test_tokenizer(kv);
         }
         #if 1
         static const char* arrays[] = {
@@ -86,6 +90,11 @@ int main(int argc, char * argv[argc + 1]) {
             printf("%c%d", d ? ',' : '[', (int)t.dims[d]);
         puts("]");
     }
+
+    AUTO a = arena_init(1ull << 30);
+    AUTO lh = cllama3_make(ctx, a);
+
+    (void)lh;
 
     cgguf_drop(ctx);
 }
