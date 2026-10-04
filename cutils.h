@@ -1,6 +1,7 @@
 #pragma once
 
 #include <errno.h>
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -40,3 +41,22 @@ typedef   double f64;
     ((TYPE*)((char*)(1 ? (PTR) : &((TYPE*)0)->MEMBER) - offsetof(TYPE, MEMBER)))
 
 #define ARRAY_SIZE(...) (sizeof(__VA_ARGS__) / sizeof 0[__VA_ARGS__])
+
+#define AUTO __auto_type
+
+#define print(...) \
+    printf(_Generic((__VA_ARGS__), \
+        u64: "%" PRIu64, \
+        i64: "%" PRId64, \
+        u32: "%" PRIu32, \
+        i32: "%" PRId32, \
+        u16: "%" PRIu16, \
+        i16: "%" PRId16, \
+        u8: "%" PRIu8, \
+        i8: "%" PRId8, \
+        float: "%f", \
+        double: "%f", \
+        char*: "%s", \
+        const char*: "%s"), \
+        (__VA_ARGS__)) \
+
