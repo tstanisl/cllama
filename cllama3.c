@@ -46,9 +46,9 @@ typedef struct {
     X(attn_v,      [D][H][E])    \
 
 typedef struct block {
-    f32 * attn_norm;
-    f32 * ffn_norm;
-    #define X(WGH, SHAPE) q80_blk * WGH;
+    const f32 * attn_norm;
+    const f32 * ffn_norm;
+    #define X(WGH, SHAPE) const q80_blk * WGH;
     BLOCK_WEIGHTS_XMACRO(X)
     #undef X
 } block_s;
@@ -61,18 +61,19 @@ typedef struct cllama3 {
 } cllama3_s;
 
 #define DECLARE_VARS(lh) \
-    [[maybe_unused]] i64 B = lh->block_count; \
-    [[maybe_unused]] i64 V = lh->vocab_size; \
-    [[maybe_unused]] i64 E = lh->attention_key_length; \
-    [[maybe_unused]] i64 H = lh->attention_key_length_kv; \
-    [[maybe_unused]] i64 G = lh->attention_key_length / H; \
-    [[maybe_unused]] i64 D = lh->embedding_length; \
-    [[maybe_unused]] i64 I = lh->feed_forward_length; \
+    [[maybe_unused]] const i64 B = lh->block_count; \
+    [[maybe_unused]] const i64 V = lh->vocab_size; \
+    [[maybe_unused]] const i64 E = lh->attention_key_length; \
+    [[maybe_unused]] const i64 H = lh->attention_head_count_kv; \
+    [[maybe_unused]] const i64 G = lh->attention_head_count / H; \
+    [[maybe_unused]] const i64 D = lh->embedding_length; \
+    [[maybe_unused]] const i64 I = lh->feed_forward_length; \
 
 
 
 size_t cllama3_vocab_size(cllama3_h lh) { return (size_t)lh->vocab_size; }
 
+#if 0
 static bool starts_with(cgguf_str_s a, const char * b) {
     for (u64 i = 0; *b && i < a.size; ++i)
         if (a.data[i] != *b)
@@ -80,7 +81,6 @@ static bool starts_with(cgguf_str_s a, const char * b) {
     return 1;
 }
 
-#if 0
 static int block_init(block_s * b_, cgguf_h gguf, int idx, arena_t * a) {
     block_s b = { 0 };
     char prefix[16];
@@ -128,8 +128,8 @@ static const cgguf_tensor_s * find_tensor(cgguf_h gguf, const char * fmt, ...) {
     return 0;
 }
 
-bool make_block(block_s *b, cgguf_h gguf, int idx, arena_t * arena) {
-    DECLARE_VARS(h)
+static bool make_block(cllama3_s * cl, cgguf_h gguf, int idx) {
+    DECLARE_VARS(cl)
 
     #define BLOCK_WEIGHTS_EXT_XMACRO(X) \
         X(attn_norm,   CGGUF_DFMT_F32,  {D,1,1,1})     \
@@ -143,15 +143,15 @@ bool make_block(block_s *b, cgguf_h gguf, int idx, arena_t * arena) {
         X( ffn_up,     CGGUF_DFMT_Q8_0, {D,I,1,1})     \
 
     #define X(_name, _dfmt, ...) { \
-        AUTO t = find_tensor(gguf, "blk.%d.%s.weight", idx, _name); \
-        if (!t)                                                     \
-            return 0;                                               \
-        if (t->dfmt != _dfmt)                                       \
-            return ERR("%s: dfmt", _name), 0;                       \
-        i64 dims[] = __VA_ARGS__;                                   \
-        if (memcmp(dims, t->dims, sizeof t->dims) != 0)             \
-            return ERR("%s: dims", _name), 0;                       \
-        b->_name = t->data;                                         \
+        AUTO t = find_tensor(gguf, "blk.%d.%s.weight", idx, #_name); \
+        if (!t)                                                      \
+            return 0;                                                \
+        if (t->dfmt != _dfmt)                                        \
+            return ERR("%s: dfmt", #_name), 0;                       \
+        i64 dims[] = __VA_ARGS__;                                    \
+        if (memcmp(dims, t->dims, sizeof t->dims) != 0)              \
+            return ERR("%s: dims", #_name), 0;                       \
+        cl->block[idx]._name = t->data;                              \
     }
     BLOCK_WEIGHTS_EXT_XMACRO(X)
     #undef X
@@ -161,7 +161,7 @@ bool make_block(block_s *b, cgguf_h gguf, int idx, arena_t * arena) {
 }
 
 cllama3_h cllama3_make(cgguf_h gguf, arena_t * a_) {
-    cllama_s cl = { 0 };
+    cllama3_s cl = { 0 };
 
     bool is_llama3 = 0;
     for (u64 i = 0; i < gguf->n_keyvals; ++i) {
@@ -209,10 +209,10 @@ cllama3_h cllama3_make(cgguf_h gguf, arena_t * a_) {
     AUTO a = *a_;
     i64 nb = cl.block_count;
     //cllama_s * h = arena_alloc(&a, sizeof h + nb * sizeof *h->transformer, alignof(cllama_s));
-    cllama_s * h = arena_alloc(&a, offsetof(cllama_s, transformer[nb]), alignof(cllama_s));
+    cllama3_s * h = arena_alloc(&a, offsetof(cllama3_s, block[nb]), alignof(cllama3_s));
     *h = cl;
     for (i64 b = 0; b < nb; ++b)
-        if (!make_block(&h->transformer[b], gguf, b, &a))
+        if (!make_block(h, gguf, b))
             return 0;
     *a_ = a;
     return h;
