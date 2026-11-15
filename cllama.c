@@ -62,7 +62,7 @@ int main(int argc, char * argv[argc + 1]) {
         cgguf_print_val(kv.type, kv.val, stdout);
         puts("");
         if (cgguf_strequal(kv.key, "tokenizer.ggml.tokens")) {
-            test_tokenizer(kv);
+            //test_tokenizer(kv);
         }
         #if 1
         static const char* arrays[] = {
