@@ -22,6 +22,8 @@ static void msg_(const char * fname, int line, const char * level, const char * 
 #define ERR_ON(cnd, ...) (cnd ? ERR(__VA_ARGS__), 1 : 0)
 #define ERRSTR strerror(errno)
 
+#define INFO(...) msg_(__FILE__, __LINE__, "info" __VA_OPT__(,) __VA_ARGS__, "")
+
 #define ASSERT(...) \
     if (__VA_ARGS__); \
     else (msg_(__FILE__, __LINE__, "assert", "%s", # __VA_ARGS__), abort())

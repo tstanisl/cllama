@@ -36,30 +36,6 @@ typedef struct {
     i8 q[32];
 } q80_blk;
 
-#define BLOCK_WEIGHTS_XMACRO(X) \
-    X(ffn_down,    [I][D])       \
-    X(ffn_gate,    [D][I])       \
-    X(ffn_up,      [D][I])       \
-    X(attn_k,      [D][H][E])    \
-    X(attn_output, [D][D])       \
-    X(attn_q,      [D][H][G][E]) \
-    X(attn_v,      [D][H][E])    \
-
-typedef struct block {
-    const f32 * attn_norm;
-    const f32 * ffn_norm;
-    #define X(WGH, SHAPE) const q80_blk * WGH;
-    BLOCK_WEIGHTS_XMACRO(X)
-    #undef X
-} block_s;
-
-typedef struct cllama3 {
-    #define X(name, type) type name;
-    CLLAMA3_FIELDS_XMACRO(X)
-    #undef X
-    block_s block[];
-} cllama3_s;
-
 #define DECLARE_VARS(lh) \
     [[maybe_unused]] const i64 B = lh->block_count; \
     [[maybe_unused]] const i64 V = lh->vocab_size; \
@@ -69,49 +45,56 @@ typedef struct cllama3 {
     [[maybe_unused]] const i64 D = lh->embedding_length; \
     [[maybe_unused]] const i64 I = lh->feed_forward_length; \
 
+#define BLOCK_WEIGHTS_XMACRO(X) \
+    X(attn_norm,   f32,     {D,1,1,1}     ) \
+    X(attn_q,      q80_blk, {D,H*G*E,1,1} ) \
+    X(attn_k,      q80_blk, {D,H*E,1,1}   ) \
+    X(attn_v,      q80_blk, {D,H*E,1,1}   ) \
+    X(attn_output, q80_blk, {D,D,1,1}     ) \
+    X(ffn_norm,    f32,     {D,1,1,1}     ) \
+    X(ffn_down,    q80_blk, {I,D,1,1}     ) \
+    X(ffn_gate,    q80_blk, {D,I,1,1}     ) \
+    X(ffn_up,      q80_blk, {D,I,1,1}     ) \
 
+#define GLOBAL_WEIGHTS_XMACRO(X) \
+    X(token_embd,  q80_blk, {D,V,1,1}     ) \
+    X(rope_freqs,  f32,     {E/2,1,1,1}   ) \
+    X(output_norm, f32,     {D,1,1,1}     ) \
 
-size_t cllama3_vocab_size(cllama3_h lh) { return (size_t)lh->vocab_size; }
+#define TYPE_TO_DFMT(_type) _Generic((_type){} \
+    , f32:     CGGUF_DFMT_F32 \
+    , q80_blk: CGGUF_DFMT_Q8_0 \
+)
+
+#define DECLARE_WEIGHT(_name, _type, ...) const _type * _name;
+
+typedef struct block {
+    BLOCK_WEIGHTS_XMACRO(DECLARE_WEIGHT)
+} block_s;
+
+typedef struct cllama3 {
+    #define X(name, type) type name;
+    CLLAMA3_FIELDS_XMACRO(X)
+    #undef X
+    GLOBAL_WEIGHTS_XMACRO(DECLARE_WEIGHT)
+    block_s block[];
+} cllama3_s;
+
 
 #if 0
-static bool starts_with(cgguf_str_s a, const char * b) {
-    for (u64 i = 0; *b && i < a.size; ++i)
-        if (a.data[i] != *b)
-            return 0;
-    return 1;
-}
+        X(attn_norm,   f32,     [D],          {D,1,1,1})     \
+        X(attn_q,      q80_blk, [D][H][G][E], {D,H*G*E,1,1}) \
+        X(attn_k,      q80_blk, [D][H][E],    {D,H*E,1,1})   \
+        X(attn_v,      q80_blk, [D][H][E],    {D,H*E,1,1})   \
+        X(attn_output, q80_blk, [D][D],       {D,D,1,1})     \
+        X(ffn_norm,    f32,     [D],          {D,1,1,1})     \
+        X(ffn_down,    q80_blk, [D][I],       {I,D,1,1})     \
+        X(ffn_gate,    q80_blk, [I][D],       {D,I,1,1})     \
+        X(ffn_up,      q80_blk, [I][D],       {D,I,1,1})     \
 
-static int block_init(block_s * b_, cgguf_h gguf, int idx, arena_t * a) {
-    block_s b = { 0 };
-    char prefix[16];
-    snprintf(prefix, sizeof prefix, "blk.%"PRIi64".", idx);
-
-    for (u64 i = 0; i < gguf->n_tensors; ++i) {
-        cgguf_tensor_s t = gguf->tensors[i];
-        if (!starts_with(t.name, prefix))
-            continue;
-        char buf[64];
-        snprintf(buf, sizeof buf, "%sattn_norm.weight", prefix);
-        if (cgguf_strequal(t.name, buf) && t.dfmt == CGGUF_DFMT_F32)
-            b.attn_norm = t.data;
-        snprintf(buf, sizeof buf, "%sffn_norm.weight", prefix);
-        if (cgguf_strequal(t.name, buf) && t.dfmt == CGGUF_DFMT_F32)
-            b.ffn_norm = t.data;
-
-        #define X(WGH) \
-            snprintf(buf, sizeof buf, "%s%s.weight", prefix, #WGH); \
-            if (cgguf_strequal(t.name, buf) && t.dfmt == CGGUF_DFMT_Q8_0) \
-                b.WGH = t.data;
-        BLOCK_WEIGHTS_XMACRO(X)
-        #undef X
-    }
-    #define X(WGH) if (ERR_ON(!b.WGH, "missing weight " #WGH)) return -1;
-    BLOCK_WEIGHTS_XMACRO(X)
-    #undef X
-
-    return 0;
-}
 #endif
+
+size_t cllama3_vocab_size(cllama3_h lh) { return (size_t)lh->vocab_size; }
 
 static const cgguf_tensor_s * find_tensor(cgguf_h gguf, const char * fmt, ...) {
     char key[256];
@@ -131,29 +114,18 @@ static const cgguf_tensor_s * find_tensor(cgguf_h gguf, const char * fmt, ...) {
 static bool make_block(cllama3_s * cl, cgguf_h gguf, int idx) {
     DECLARE_VARS(cl)
 
-    #define BLOCK_WEIGHTS_EXT_XMACRO(X) \
-        X(attn_norm,   CGGUF_DFMT_F32,  {D,1,1,1})     \
-        X(attn_q,      CGGUF_DFMT_Q8_0, {D,H*G*E,1,1}) \
-        X(attn_k,      CGGUF_DFMT_Q8_0, {D,H*E,1,1})   \
-        X(attn_v,      CGGUF_DFMT_Q8_0, {D,H*E,1,1})   \
-        X(attn_output, CGGUF_DFMT_Q8_0, {D,D,1,1})     \
-        X( ffn_norm,   CGGUF_DFMT_F32,  {D,1,1,1})     \
-        X( ffn_down,   CGGUF_DFMT_Q8_0, {I,D,1,1})     \
-        X( ffn_gate,   CGGUF_DFMT_Q8_0, {D,I,1,1})     \
-        X( ffn_up,     CGGUF_DFMT_Q8_0, {D,I,1,1})     \
-
-    #define X(_name, _dfmt, ...) { \
+    #define X(_name, _type, ...) { \
         AUTO t = find_tensor(gguf, "blk.%d.%s.weight", idx, #_name); \
         if (!t)                                                      \
             return 0;                                                \
-        if (t->dfmt != _dfmt)                                        \
+        if (t->dfmt != TYPE_TO_DFMT(_type))                          \
             return ERR("%s: dfmt", #_name), 0;                       \
         i64 dims[] = __VA_ARGS__;                                    \
         if (memcmp(dims, t->dims, sizeof t->dims) != 0)              \
             return ERR("%s: dims", #_name), 0;                       \
         cl->block[idx]._name = t->data;                              \
     }
-    BLOCK_WEIGHTS_EXT_XMACRO(X)
+    BLOCK_WEIGHTS_XMACRO(X)
     #undef X
     #undef BLOCK_WEIGHTS_EXT_XMACRO
 
@@ -215,6 +187,9 @@ cllama3_h cllama3_make(cgguf_h gguf, arena_t * a_) {
         if (!make_block(h, gguf, b))
             return 0;
     *a_ = a;
+
+    INFO("LLaMa3 model loaded.");
+
     return h;
 }
 
