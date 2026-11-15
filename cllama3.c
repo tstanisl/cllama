@@ -37,18 +37,18 @@ typedef struct {
 } q80_blk;
 
 #define BLOCK_WEIGHTS_XMACRO(X) \
-    X(ffn_down) \
-    X(ffn_gate) \
-    X(ffn_up) \
-    X(attn_k) \
-    X(attn_output) \
-    X(attn_q) \
-    X(attn_v) \
+    X(ffn_down,    [I][D])       \
+    X(ffn_gate,    [D][I])       \
+    X(ffn_up,      [D][I])       \
+    X(attn_k,      [D][H][E])    \
+    X(attn_output, [D][D])       \
+    X(attn_q,      [D][H][G][E]) \
+    X(attn_v,      [D][H][E])    \
 
 typedef struct block {
     f32 * attn_norm;
     f32 * ffn_norm;
-    #define X(WGH) q80_blk * WGH;
+    #define X(WGH, SHAPE) q80_blk * WGH;
     BLOCK_WEIGHTS_XMACRO(X)
     #undef X
 } block_s;
@@ -57,12 +57,19 @@ typedef struct cllama3 {
     #define X(name, type) type name;
     CLLAMA3_FIELDS_XMACRO(X)
     #undef X
-    transformer_s * transformer;
+    block_s block[];
 } cllama3_s;
 
 #define DECLARE_VARS(lh) \
     [[maybe_unused]] i64 B = lh->block_count; \
     [[maybe_unused]] i64 V = lh->vocab_size; \
+    [[maybe_unused]] i64 E = lh->attention_key_length; \
+    [[maybe_unused]] i64 H = lh->attention_key_length_kv; \
+    [[maybe_unused]] i64 G = lh->attention_key_length / H; \
+    [[maybe_unused]] i64 D = lh->embedding_length; \
+    [[maybe_unused]] i64 I = lh->feed_forward_length; \
+
+
 
 size_t cllama3_vocab_size(cllama3_h lh) { return (size_t)lh->vocab_size; }
 
@@ -73,6 +80,7 @@ static bool starts_with(cgguf_str_s a, const char * b) {
     return 1;
 }
 
+#if 0
 static int block_init(block_s * b_, cgguf_h gguf, int idx, arena_t * a) {
     block_s b = { 0 };
     char prefix[16];
@@ -103,14 +111,57 @@ static int block_init(block_s * b_, cgguf_h gguf, int idx, arena_t * a) {
 
     return 0;
 }
+#endif
 
+static const cgguf_tensor_s * find_tensor(cgguf_h gguf, const char * fmt, ...) {
+    char key[256];
 
-        
+    va_list va;
+    va_start(va, fmt);
+    vsnprintf(key, sizeof key, fmt, va);
+    va_end(va);
+
+    for (u64 i = 0; i < gguf->n_tensors; ++i)
+        if (cgguf_strequal(gguf->tensors[i].name, key))
+            return &gguf->tensors[i];
+    ERR("failed to find '%s' tensor", key);
+    return 0;
+}
+
+bool make_block(block_s *b, cgguf_h gguf, int idx, arena_t * arena) {
+    DECLARE_VARS(h)
+
+    #define BLOCK_WEIGHTS_EXT_XMACRO(X) \
+        X(attn_norm,   CGGUF_DFMT_F32,  {D,1,1,1})     \
+        X(attn_q,      CGGUF_DFMT_Q8_0, {D,H*G*E,1,1}) \
+        X(attn_k,      CGGUF_DFMT_Q8_0, {D,H*E,1,1})   \
+        X(attn_v,      CGGUF_DFMT_Q8_0, {D,H*E,1,1})   \
+        X(attn_output, CGGUF_DFMT_Q8_0, {D,D,1,1})     \
+        X( ffn_norm,   CGGUF_DFMT_F32,  {D,1,1,1})     \
+        X( ffn_down,   CGGUF_DFMT_Q8_0, {I,D,1,1})     \
+        X( ffn_gate,   CGGUF_DFMT_Q8_0, {D,I,1,1})     \
+        X( ffn_up,     CGGUF_DFMT_Q8_0, {D,I,1,1})     \
+
+    #define X(_name, _dfmt, ...) { \
+        AUTO t = find_tensor(gguf, "blk.%d.%s.weight", idx, _name); \
+        if (!t)                                                     \
+            return 0;                                               \
+        if (t->dfmt != _dfmt)                                       \
+            return ERR("%s: dfmt", _name), 0;                       \
+        i64 dims[] = __VA_ARGS__;                                   \
+        if (memcmp(dims, t->dims, sizeof t->dims) != 0)             \
+            return ERR("%s: dims", _name), 0;                       \
+        b->_name = t->data;                                         \
+    }
+    BLOCK_WEIGHTS_EXT_XMACRO(X)
+    #undef X
+    #undef BLOCK_WEIGHTS_EXT_XMACRO
+
+    return 1;
+}
 
 cllama3_h cllama3_make(cgguf_h gguf, arena_t * a_) {
-    AUTO a = *a_;
-    AUTO lh = ARENA_ALLOC(&a, cllama3_s);
-    *lh = (cllama3_s) { 0 };
+    cllama_s cl = { 0 };
 
     bool is_llama3 = 0;
     for (u64 i = 0; i < gguf->n_keyvals; ++i) {
@@ -118,52 +169,53 @@ cllama3_h cllama3_make(cgguf_h gguf, arena_t * a_) {
         if (cgguf_strequal(kv.key, "general.architecture") && kv.type == CGGUF_TYPE_STRING)
             is_llama3 = cgguf_strequal(kv.val.str, "llama");
         else if (cgguf_strequal(kv.key, "llama.block_count") && kv.type == CGGUF_TYPE_UINT32)
-            lh->block_count = kv.val.u32;
+            cl.block_count = kv.val.u32;
         else if (cgguf_strequal(kv.key, "llama.context_length") && kv.type == CGGUF_TYPE_UINT32)
-            lh->context_length = kv.val.u32;
+            cl.context_length = kv.val.u32;
         else if (cgguf_strequal(kv.key, "llama.embedding_length") && kv.type == CGGUF_TYPE_UINT32)
-            lh->embedding_length = kv.val.u32;
+            cl.embedding_length = kv.val.u32;
         else if (cgguf_strequal(kv.key, "llama.block_count") && kv.type == CGGUF_TYPE_UINT32)
-            lh->block_count = kv.val.u32;
+            cl.block_count = kv.val.u32;
         else if (cgguf_strequal(kv.key, "llama.feed_forward_length") && kv.type == CGGUF_TYPE_UINT32)
-            lh->feed_forward_length = kv.val.u32;
+            cl.feed_forward_length = kv.val.u32;
         else if (cgguf_strequal(kv.key, "llama.attention.head_count") && kv.type == CGGUF_TYPE_UINT32)
-            lh->attention_head_count = kv.val.u32;
+            cl.attention_head_count = kv.val.u32;
         else if (cgguf_strequal(kv.key, "llama.attention.head_count_kv") && kv.type == CGGUF_TYPE_UINT32)
-            lh->attention_head_count_kv = kv.val.u32;
+            cl.attention_head_count_kv = kv.val.u32;
         else if (cgguf_strequal(kv.key, "llama.rope.freq_base") && kv.type == CGGUF_TYPE_FLOAT32)
-            lh->rope_freq_base = kv.val.f32;
+            cl.rope_freq_base = kv.val.f32;
         else if (cgguf_strequal(kv.key, "llama.attention.layer_norm_rms_epsilon") && kv.type == CGGUF_TYPE_FLOAT32)
-            lh->attention_layer_norm_rms_epsilon = kv.val.f32;
+            cl.attention_layer_norm_rms_epsilon = kv.val.f32;
         else if (cgguf_strequal(kv.key, "llama.attention.key_length") && kv.type == CGGUF_TYPE_UINT32)
-            lh->attention_key_length = kv.val.u32;
+            cl.attention_key_length = kv.val.u32;
         else if (cgguf_strequal(kv.key, "llama.attention.value_length") && kv.type == CGGUF_TYPE_UINT32)
-            lh->attention_value_length = kv.val.u32;
+            cl.attention_value_length = kv.val.u32;
         else if (cgguf_strequal(kv.key, "llama.vocab_size") && kv.type == CGGUF_TYPE_UINT32)
-            lh->vocab_size = kv.val.u32;
+            cl.vocab_size = kv.val.u32;
     }
     // sanity checks
     if (ERR_ON(!is_llama3, "Not LLaMa3 model"))
         return 0;
 
-    #define X(NAME,TYPE) printf(#NAME " = "); print(lh->NAME); puts("");
+    #define X(NAME,TYPE) printf(#NAME " = "); print(cl.NAME); puts("");
     CLLAMA3_FIELDS_XMACRO(X)
     #undef X
 
     // Check if zeroed
-    #define X(NAME,TYPE) if (ERR_ON(lh->NAME == 0, #NAME " is invalid")) return 0;
+    #define X(NAME,TYPE) if (ERR_ON(cl.NAME == 0, #NAME " is invalid")) return 0;
     CLLAMA3_FIELDS_XMACRO(X)
     #undef X
 
-    lh->transformers = *ARENA_ALLOC(&a, transformer_s[lh->block_count]);
-    for (i64 b = 0; b < lh->block_count; ++b) {
-        lh->transformers[b] = transformer_make(gguf, b, &a);
-        if (!lh->transformers[b])
+    AUTO a = *a_;
+    i64 nb = cl.block_count;
+    //cllama_s * h = arena_alloc(&a, sizeof h + nb * sizeof *h->transformer, alignof(cllama_s));
+    cllama_s * h = arena_alloc(&a, offsetof(cllama_s, transformer[nb]), alignof(cllama_s));
+    *h = cl;
+    for (i64 b = 0; b < nb; ++b)
+        if (!make_block(&h->transformer[b], gguf, b, &a))
             return 0;
-    }
-
     *a_ = a;
-    return lh;
+    return h;
 }
 
 void cllama3_prefill(cllama3_h lh, int n_toks, int tok[static n_toks], arena_t a);
