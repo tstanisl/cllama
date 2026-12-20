@@ -85,6 +85,7 @@ typedef struct cllama3 {
     CLLAMA3_FIELDS_XMACRO(X)
     #undef X
     GLOBAL_WEIGHTS_XMACRO(DECLARE_WEIGHT)
+    f32 * tail;
     block_s block[];
 } cllama3_s;
 
@@ -168,15 +169,28 @@ static const void * parse_weights(
     return t->data;
 }
 
-static bool make_block(cllama3_s * cl, cgguf_h gguf, int idx) {
+static bool make_block(
+    cllama3_s * cl,
+    cgguf_h gguf,
+    int idx,
+    arena_t * a
+) {
     DECLARE_VARS(cl)
 
+    // extract block-specific weights
     #define X(_name, _type, ggml_dims, ...) \
         cl->block[idx]._name = parse_weights(gguf, \
           TYPE_TO_DFMT(_type), (i64[]) { EXPAND ggml_dims },  \
           "blk.%d.%s.weight", idx, #_name); \
         if (!cl->block[idx]._name) return 0;
     BLOCK_WEIGHTS_XMACRO(X)
+    #undef X
+
+    // allocate block-specific state
+    #define X(_name, _type, _, ...)  \
+        cl->block[idx]._name = arena_alloc( \
+            a, sizeof(_type __VA_ARGS__), alignof(_type));
+    BLOCK_STATES_XMACRO(X)
     #undef X
 
     return 1;
@@ -247,8 +261,10 @@ cllama3_h cllama3_make(cgguf_h gguf, arena_t * a_) {
     GLOBAL_WEIGHTS_XMACRO(X)
     #undef X
 
+    h->tail = *ARENA_ALLOC(&a, f32[h->embedding_length]);
+
     for (i64 b = 0; b < nb; ++b)
-        if (!make_block(h, gguf, b))
+        if (!make_block(h, gguf, b, &a))
             return 0;
 
     *a_ = a;
@@ -258,7 +274,7 @@ cllama3_h cllama3_make(cgguf_h gguf, arena_t * a_) {
     return h;
 }
 
-void cllama3_prefill(cllama3_h lh, int n_toks, int tok[static n_toks], arena_t a);
+void cllama3_prefill(cllama3_h lh, int n_toks, const int tok[static n_toks], arena_t a);
 int cllama3_decode_max(cllama3_h lh);
 int cllama3_decode(cllama3_h lh, float logits[static cllama3_vocab_size(lh)]);
 
