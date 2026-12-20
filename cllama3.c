@@ -44,17 +44,22 @@ typedef struct {
     [[maybe_unused]] const i64 G = lh->attention_head_count / H; \
     [[maybe_unused]] const i64 D = lh->embedding_length; \
     [[maybe_unused]] const i64 I = lh->feed_forward_length; \
+    [[maybe_unused]] const i64 C = lh->context_length; \
 
 #define BLOCK_WEIGHTS_XMACRO(X) \
-    X(attn_norm,   f32,     {D,1,1,1}     ) \
-    X(attn_q,      q80_blk, {D,H*G*E,1,1} ) \
-    X(attn_k,      q80_blk, {D,H*E,1,1}   ) \
-    X(attn_v,      q80_blk, {D,H*E,1,1}   ) \
-    X(attn_output, q80_blk, {D,D,1,1}     ) \
-    X(ffn_norm,    f32,     {D,1,1,1}     ) \
-    X(ffn_down,    q80_blk, {I,D,1,1}     ) \
-    X(ffn_gate,    q80_blk, {D,I,1,1}     ) \
-    X(ffn_up,      q80_blk, {D,I,1,1}     ) \
+    X(attn_norm,   f32,     (D,1,1,1),     [D]             ) \
+    X(attn_q,      q80_blk, (D,H*G*E,1,1), [H][G][E][D/32] ) \
+    X(attn_k,      q80_blk, (D,H*E,1,1),   [H][E][D/32]    ) \
+    X(attn_v,      q80_blk, (D,H*E,1,1),   [H][E][D/32]    ) \
+    X(attn_output, q80_blk, (D,D,1,1),     [D][D]          ) \
+    X(ffn_norm,    f32,     (D,1,1,1),     [D]             ) \
+    X(ffn_gate,    q80_blk, (D,I,1,1),     [I][D]          ) \
+    X(ffn_up,      q80_blk, (D,I,1,1),     [I][D]          ) \
+    X(ffn_down,    q80_blk, (I,D,1,1),     [D][I]          ) \
+
+#define BLOCK_STATES_XMACRO(X) \
+    X(k_cache, f32, ~ , [C][H][E] )  \
+    X(v_cache, f32, ~ , [C][H][E] )  \
 
 #define GLOBAL_WEIGHTS_XMACRO(X) \
     X(token_embd,  q80_blk, {D,V,1,1}     ) \
@@ -66,10 +71,13 @@ typedef struct {
     , q80_blk: CGGUF_DFMT_Q8_0 \
 )
 
+#define EXPAND(...) __VA_ARGS__
+
 #define DECLARE_WEIGHT(_name, _type, ...) const _type * _name;
 
 typedef struct block {
     BLOCK_WEIGHTS_XMACRO(DECLARE_WEIGHT)
+    BLOCK_STATES_XMACRO(DECLARE_WEIGHT)
 } block_s;
 
 typedef struct cllama3 {
@@ -96,6 +104,7 @@ typedef struct cllama3 {
 
 size_t cllama3_vocab_size(cllama3_h lh) { return (size_t)lh->vocab_size; }
 
+#if 0
 static const cgguf_tensor_s * find_tensor(cgguf_h gguf, const char * fmt, ...) {
     char key[256];
 
@@ -110,6 +119,7 @@ static const cgguf_tensor_s * find_tensor(cgguf_h gguf, const char * fmt, ...) {
     ERR("failed to find '%s' tensor", key);
     return 0;
 }
+#endif
 
 static char * arr2str(size_t n, char s[n], size_t m, const i64 arr[m]) {
     char * p = s;
@@ -161,9 +171,9 @@ static const void * parse_weights(
 static bool make_block(cllama3_s * cl, cgguf_h gguf, int idx) {
     DECLARE_VARS(cl)
 
-    #define X(_name, _type, ...) \
+    #define X(_name, _type, ggml_dims, ...) \
         cl->block[idx]._name = parse_weights(gguf, \
-          TYPE_TO_DFMT(_type), (i64[]) __VA_ARGS__,  \
+          TYPE_TO_DFMT(_type), (i64[]) { EXPAND ggml_dims },  \
           "blk.%d.%s.weight", idx, #_name); \
         if (!cl->block[idx]._name) return 0;
     BLOCK_WEIGHTS_XMACRO(X)
