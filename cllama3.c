@@ -46,25 +46,25 @@ typedef struct {
     [[maybe_unused]] const i64 I = lh->feed_forward_length; \
     [[maybe_unused]] const i64 C = lh->context_length; \
 
-#define BLOCK_WEIGHTS_XMACRO(X) \
-    X(attn_norm,   f32,     (D,1,1,1),     [D]             ) \
-    X(attn_q,      q80_blk, (D,H*G*E,1,1), [H][G][E][D/32] ) \
-    X(attn_k,      q80_blk, (D,H*E,1,1),   [H][E][D/32]    ) \
-    X(attn_v,      q80_blk, (D,H*E,1,1),   [H][E][D/32]    ) \
-    X(attn_output, q80_blk, (D,D,1,1),     [D][D]          ) \
-    X(ffn_norm,    f32,     (D,1,1,1),     [D]             ) \
-    X(ffn_gate,    q80_blk, (D,I,1,1),     [I][D]          ) \
-    X(ffn_up,      q80_blk, (D,I,1,1),     [I][D]          ) \
-    X(ffn_down,    q80_blk, (I,D,1,1),     [D][I]          ) \
+#define BLOCK_WEIGHTS_XMACRO(X, ...) \
+    X(attn_norm,   f32,     (D,1,1,1),     ([D]            ), __VA_ARGS__) \
+    X(attn_q,      q80_blk, (D,H*G*E,1,1), ([H][G][E][D/32]), __VA_ARGS__) \
+    X(attn_k,      q80_blk, (D,H*E,1,1),   ([H][E][D/32]   ), __VA_ARGS__) \
+    X(attn_v,      q80_blk, (D,H*E,1,1),   ([H][E][D/32]   ), __VA_ARGS__) \
+    X(attn_output, q80_blk, (D,D,1,1),     ([D][D]         ), __VA_ARGS__) \
+    X(ffn_norm,    f32,     (D,1,1,1),     ([D]            ), __VA_ARGS__) \
+    X(ffn_gate,    q80_blk, (D,I,1,1),     ([I][D]         ), __VA_ARGS__) \
+    X(ffn_up,      q80_blk, (D,I,1,1),     ([I][D]         ), __VA_ARGS__) \
+    X(ffn_down,    q80_blk, (I,D,1,1),     ([D][I]         ), __VA_ARGS__) \
 
-#define BLOCK_STATES_XMACRO(X) \
-    X(k_cache, f32, ~ , [C][H][E] )  \
-    X(v_cache, f32, ~ , [C][H][E] )  \
+#define BLOCK_STATES_XMACRO(X, ...) \
+    X(k_cache, f32, ~ , ([C][H][E]), __VA_ARGS__ )  \
+    X(v_cache, f32, ~ , ([C][H][E]), __VA_ARGS__ )  \
 
-#define GLOBAL_WEIGHTS_XMACRO(X) \
-    X(token_embd,  q80_blk, (D,V,1,1),   [V][D/32] ) \
-    X(rope_freqs,  f32,     (E/2,1,1,1), [E/2]     ) \
-    X(output_norm, f32,     (D,1,1,1),   [D]       ) \
+#define GLOBAL_WEIGHTS_XMACRO(X, ...) \
+    X(token_embd,  q80_blk, (D,V,1,1),   ([V][D/32]), __VA_ARGS__ ) \
+    X(rope_freqs,  f32,     (E/2,1,1,1), ([E/2]    ), __VA_ARGS__ ) \
+    X(output_norm, f32,     (D,1,1,1),   ([D]      ), __VA_ARGS__ ) \
 
 #define TYPE_TO_DFMT(_type) _Generic((_type){} \
     , f32:     CGGUF_DFMT_F32 \
@@ -73,7 +73,7 @@ typedef struct {
 
 #define EXPAND(...) __VA_ARGS__
 
-#define DECLARE_WEIGHT(_name, _type, ...) const _type * _name;
+#define DECLARE_WEIGHT(_name, _type, ...) const void * _name;
 
 typedef struct block {
     BLOCK_WEIGHTS_XMACRO(DECLARE_WEIGHT)
@@ -84,11 +84,23 @@ typedef struct cllama3 {
     #define X(name, type) type name;
     CLLAMA3_FIELDS_XMACRO(X)
     #undef X
-    GLOBAL_WEIGHTS_XMACRO(DECLARE_WEIGHT)
+    GLOBAL_WEIGHTS_XMACRO(DECLARE_WEIGHT,)
     f32 * tail;
     block_s block[];
 } cllama3_s;
 
+#define DECLARE_GLOBAL_TENSOR(_name, _type, _, _shape, _lh) \
+    [[maybe_unused]] AUTO _name = *(typeof(_type _shape)*)_lh->_name;
+
+#define DECLARE_GLOBAL_TENSORS(_lh) \
+    GLOBAL_WEIGHTS_XMACRO(DECLARE_GLOBAL_TENSOR, _lh)
+
+#if 0
+#define DECLARE_GLOBAL_TENSOR(_name, _type, _, ...) \
+    AUTO _name = *(typeof(_type __VA_ARGS__)*)
+#define DECLARE_GLOBAL_TENSORS(lh) \
+
+#endif
 
 #if 0
         X(attn_norm,   f32,     [D],          {D,1,1,1})     \
@@ -178,19 +190,19 @@ static bool make_block(
     DECLARE_VARS(cl)
 
     // extract block-specific weights
-    #define X(_name, _type, ggml_dims, ...) \
+    #define X(_name, _type, _ggml_dims, ...) \
         cl->block[idx]._name = parse_weights(gguf, \
-          TYPE_TO_DFMT(_type), (i64[]) { EXPAND ggml_dims },  \
+          TYPE_TO_DFMT(_type), (i64[]) { EXPAND _ggml_dims },  \
           "blk.%d.%s.weight", idx, #_name); \
         if (!cl->block[idx]._name) return 0;
-    BLOCK_WEIGHTS_XMACRO(X)
+    BLOCK_WEIGHTS_XMACRO(X,)
     #undef X
 
     // allocate block-specific state
-    #define X(_name, _type, _, ...)  \
+    #define X(_name, _type, _, _shape, ...)  \
         cl->block[idx]._name = arena_alloc( \
-            a, sizeof(_type __VA_ARGS__), alignof(_type));
-    BLOCK_STATES_XMACRO(X)
+            a, sizeof(_type _shape), alignof(_type));
+    BLOCK_STATES_XMACRO(X,)
     #undef X
 
     return 1;
@@ -274,7 +286,24 @@ cllama3_h cllama3_make(cgguf_h gguf, arena_t * a_) {
     return h;
 }
 
-void cllama3_prefill(cllama3_h lh, int n_toks, const int tok[static n_toks], arena_t a);
+void cllama3_prefill(
+    cllama3_h lh,
+    int N, const int tok[static N],
+    arena_t a
+) {
+    DECLARE_VARS(lh)
+    DECLARE_GLOBAL_TENSORS(lh)
+
+    AUTO x = *ARENA_ALLOC(&a, f16[N][E]);
+    REP(n, N) REP(e, E)
+        x[n][e] = token_embd[tok[n]][e / 32].q[e % 32]
+                * token_embd[tok[n]][e / 32].s;
+
+    REP(b, B) {
+        
+    }
+}
+
 int cllama3_decode_max(cllama3_h lh);
 int cllama3_decode(cllama3_h lh, float logits[static cllama3_vocab_size(lh)]);
 
