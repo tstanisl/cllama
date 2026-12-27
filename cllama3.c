@@ -62,9 +62,9 @@ typedef struct {
     X(v_cache, f32, ~ , [C][H][E] )  \
 
 #define GLOBAL_WEIGHTS_XMACRO(X) \
-    X(token_embd,  q80_blk, {D,V,1,1}     ) \
-    X(rope_freqs,  f32,     {E/2,1,1,1}   ) \
-    X(output_norm, f32,     {D,1,1,1}     ) \
+    X(token_embd,  q80_blk, (D,V,1,1),   [V][D/32] ) \
+    X(rope_freqs,  f32,     (E/2,1,1,1), [E/2]     ) \
+    X(output_norm, f32,     (D,1,1,1),   [D]       ) \
 
 #define TYPE_TO_DFMT(_type) _Generic((_type){} \
     , f32:     CGGUF_DFMT_F32 \
@@ -254,9 +254,9 @@ cllama3_h cllama3_make(cgguf_h gguf, arena_t * a_) {
 
     DECLARE_VARS(h)
 
-    #define X(_name, _type, ...) \
-        h->_name = parse_weights(gguf, TYPE_TO_DFMT(_type), \
-           (i64[]) __VA_ARGS__,  #_name ".weight");         \
+    #define X(_name, _type, _ggml_dims, ...) \
+        h->_name = parse_weights(gguf, TYPE_TO_DFMT(_type),   \
+           (i64[]){ EXPAND _ggml_dims },  #_name ".weight"); \
         if (!h->_name) return 0;
     GLOBAL_WEIGHTS_XMACRO(X)
     #undef X
