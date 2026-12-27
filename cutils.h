@@ -22,6 +22,9 @@ static void msg_(const char * fname, int line, const char * level, const char * 
 #define ERR_ON(cnd, ...) (cnd ? ERR(__VA_ARGS__), 1 : 0)
 #define ERRSTR strerror(errno)
 
+#define CRIT(...) (msg_(__FILE__, __LINE__, "critical" __VA_OPT__(,) __VA_ARGS__, ""), abort())
+#define CRIT_ON(cnd, ...) (cnd ? CRIT(__VA_ARGS__), 1 : 0)
+
 #define INFO(...) msg_(__FILE__, __LINE__, "info" __VA_OPT__(,) __VA_ARGS__, "")
 
 #define ASSERT(...) \
