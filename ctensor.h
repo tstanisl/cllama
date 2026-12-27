@@ -10,8 +10,8 @@ typedef int64_t i64;
 typedef   float f32;
 typedef  double f64;
 
-#define CTENSOR_REP(i, N) \
-    for (i64 i = 0; i < (N); ++i)
+#define CTENSOR_REP(_i, _N) \
+    for (i64 _i = 0, _i ## __rng = (_N); _i < _i ## __rng; ++_i)
 
 #define CTENSOR_RESHAPE(p, IDIMS, ODIMS) \
     ( assert( sizeof(char IDIMS) == sizeof (char ODIMS) ), \
