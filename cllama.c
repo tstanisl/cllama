@@ -91,7 +91,8 @@ int main(int argc, char * argv[argc + 1]) {
         puts("]");
     }
 
-    AUTO a = arena_init(1ull << 30);
+    AUTO a = arena_init(16ull << 30);
+    CRIT_ON(!a, "arena_init: failed");
     AUTO lh = cllama3_make(ctx, a);
 
     (void)lh;
